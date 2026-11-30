@@ -1,5 +1,49 @@
 const mongoose = require('mongoose');
 
+/**
+ * A comment on a daily update. HR/Super Admin comment on any update; the staff
+ * member who owns the update can reply. `parentId` links a reply to a comment.
+ */
+const commentSchema = new mongoose.Schema(
+  {
+    author: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true
+    },
+    authorName: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    authorRole: {
+      type: String,
+      enum: ['HR', 'SUPER_ADMIN', 'STAFF'],
+      required: true
+    },
+    text: {
+      type: String,
+      required: [true, 'Comment text is required'],
+      trim: true,
+      minlength: [1, 'Comment cannot be empty'],
+      maxlength: [2000, 'Comment cannot exceed 2000 characters']
+    },
+    parentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null
+    },
+    editedAt: {
+      type: Date,
+      default: null
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false
+    }
+  },
+  { timestamps: true }
+);
+
 const dailyUpdateSchema = new mongoose.Schema(
   {
     employee: {
@@ -51,6 +95,43 @@ const dailyUpdateSchema = new mongoose.Schema(
       max: [24, 'Hours worked cannot exceed 24'],
       default: null
     },
+    // HR review state, shown on both the HR and Staff dashboards
+    reviewStatus: {
+      type: String,
+      enum: {
+        values: ['PENDING', 'REVIEWED'],
+        message: '{VALUE} is not a valid review status (PENDING, REVIEWED)'
+      },
+      default: 'PENDING'
+    },
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    reviewedByName: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    reviewedAt: {
+      type: Date,
+      default: null
+    },
+    comments: {
+      type: [commentSchema],
+      default: []
+    },
+    // When the staff member last opened the HR feedback (drives "unread" badges)
+    staffFeedbackSeenAt: {
+      type: Date,
+      default: null
+    },
+    // Last time HR reviewed or commented (newer than staffFeedbackSeenAt → unread)
+    lastHrActivityAt: {
+      type: Date,
+      default: null
+    },
     isDeleted: {
       type: Boolean,
       default: false
@@ -67,6 +148,7 @@ dailyUpdateSchema.index({ department: 1, date: -1 });
 dailyUpdateSchema.index({ date: -1 });
 dailyUpdateSchema.index({ isDeleted: 1 });
 dailyUpdateSchema.index({ createdAt: -1 });
+dailyUpdateSchema.index({ reviewStatus: 1, date: -1 });
 
 const DailyUpdate = mongoose.model('DailyUpdate', dailyUpdateSchema);
 

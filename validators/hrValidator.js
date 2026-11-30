@@ -217,6 +217,11 @@ const hrDailyUpdatesQueryValidator = [
   query('endDate')
     .optional()
     .trim(),
+  query('reviewStatus')
+    .optional()
+    .isString().bail()
+    .customSanitizer((v) => v.trim().toUpperCase())
+    .isIn(['PENDING', 'REVIEWED', 'ALL', '']).withMessage('reviewStatus must be PENDING, REVIEWED or ALL'),
   validate
 ];
 

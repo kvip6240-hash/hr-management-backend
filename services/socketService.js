@@ -82,6 +82,13 @@ class SocketService {
         });
       }
 
+      // Personal room (daily-update review/comment notifications for this user)
+      socket.join(`user:${user._id}`);
+      // HR / Super Admin dashboards share one room so every open HR view stays in sync
+      if (role === 'HR' || role === 'SUPER_ADMIN') {
+        socket.join('hr');
+      }
+
       socket.join('company');
       socket.emit('joined_room', { conversationType: 'COMPANY', conversationId: 'company', room: 'company', autoJoined: true });
 
@@ -202,6 +209,19 @@ class SocketService {
   emitCompanyMessageDeleted(_key, data) {
     if (!io) return;
     io.to('company').emit('message_deleted', data);
+  }
+
+  /**
+   * Daily update review / comment changed.
+   * Staff owner receives `staffView`, HR dashboards receive `hrView`.
+   * Event name: `daily_update_updated` with { action, updateId, commentId?, update }.
+   */
+  emitDailyUpdateChange(staffUserId, { hrView, staffView, ...meta }) {
+    if (!io) return;
+    if (staffUserId && meta.action !== 'created') {
+      io.to(`user:${staffUserId}`).emit('daily_update_updated', { ...meta, update: staffView });
+    }
+    io.to('hr').emit('daily_update_updated', { ...meta, update: hrView });
   }
 
   /**

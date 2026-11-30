@@ -248,3 +248,79 @@ All 12 checks passed:
 | `flutter_src/lib/models/hr_models.dart` | Added `DailyUpdate.fromJson` and `DailyUpdate.toJson` |
 | `flutter_src/lib/services/api_service.dart` | Added `ApiService.getDailyUpdates()` |
 | `flutter_src/lib/providers/hr_provider.dart` | Wired `dailyUpdatesList` to fetch from `ApiService.getDailyUpdates()` |
+
+---
+
+## 7. Review Status & HR Comments (HR Dashboard ⇄ Staff Dashboard sync)
+
+Every daily update now carries a **review status** and a **comment thread**. HR actions are
+saved on the update itself, so the Staff Dashboard reads the same data through its own endpoints,
+and both dashboards also get the change instantly over Socket.IO.
+
+### 7.1 Fields added to every daily update response
+
+| Field | Type | Notes |
+|---|---|---|
+| `reviewStatus` | `"PENDING" \| "REVIEWED"` | Default `PENDING` |
+| `isReviewed` | boolean | `reviewStatus === "REVIEWED"` |
+| `reviewedAt` | ISO date \| null | |
+| `reviewedBy` | `{ id, name }` \| null | HR user who clicked "Mark as Reviewed" |
+| `review` | object | `{ status, isReviewed, reviewedAt, reviewedBy }` (same data, grouped) |
+| `comments` | array | Flat, oldest first: `{ id, text, parentId, isReply, author: { id, name, role }, authorName, authorRole, isFromHR, edited, editedAt, createdAt }` |
+| `commentThreads` | array | Top-level comments, each with `replies: [...]` (one level deep) |
+| `commentCount` / `hrCommentCount` | number | |
+| `unreadCommentCount` | number | **Staff responses only**: HR comments not yet seen |
+| `hasUnreadFeedback` | boolean | **Staff responses only**: HR reviewed/commented since the staff last looked |
+
+### 7.2 HR / Super Admin endpoints
+
+| Method | Endpoint | Body | Description |
+|---|---|---|---|
+| `PATCH` (or `PUT`) | `/api/hr/daily-updates/:id/review` | `{ "status": "REVIEWED" \| "PENDING", "comment"?: "..." }` | Mark as Reviewed (default) or reopen; optional comment is added at the same time |
+| `POST` | `/api/hr/daily-updates/:id/mark-reviewed` | `{ "comment"?: "..." }` | Shortcut for the "Mark as Reviewed" button |
+| `GET` | `/api/hr/daily-updates?reviewStatus=PENDING` | | List filter: `PENDING`, `REVIEWED` or `ALL` |
+| `GET` | `/api/hr/daily-updates/:id/comments` | | Comments + threads + review state |
+| `POST` | `/api/hr/daily-updates/:id/comments` | `{ "text": "...", "parentId"?: "<commentId>" }` | Comment, or reply when `parentId` is given |
+| `PUT` / `PATCH` | `/api/hr/daily-updates/:id/comments/:commentId` | `{ "text": "..." }` | Edit own comment |
+| `DELETE` | `/api/hr/daily-updates/:id/comments/:commentId` | | Delete any comment (its replies are hidden too) |
+
+### 7.3 Staff endpoints (own updates only)
+
+| Method | Endpoint | Body | Description |
+|---|---|---|---|
+| `GET` | `/api/staff/daily-updates` (`?reviewStatus=PENDING\|REVIEWED`) | | List now includes review status, comments and unread flags |
+| `GET` | `/api/staff/daily-updates/:id` | | Single update with review + comments |
+| `GET` | `/api/staff/daily-updates/:id/comments` | | Comments + threads |
+| `POST` | `/api/staff/daily-updates/:id/comments` | `{ "text": "...", "parentId"?: "<commentId>" }` | Reply (allowed once HR has commented) |
+| `PUT` | `/api/staff/daily-updates/:id/comments/:commentId` | `{ "text": "..." }` | Edit own reply |
+| `DELETE` | `/api/staff/daily-updates/:id/comments/:commentId` | | Delete own reply |
+| `POST` | `/api/staff/daily-updates/:id/feedback/seen` | | Clear unread badge for this update |
+| `GET` | `/api/staff/daily-updates/feedback/summary` | | `{ totalUpdates, reviewed, pendingReview, unreadFeedback }` for dashboard badges |
+
+`text` also accepts the aliases `comment` / `message`; `parentId` also accepts `replyTo`.
+
+### 7.4 Real-time event (Socket.IO)
+
+Connect with the normal access token (`auth: { token }`). The server puts each user in a personal
+room, and HR / Super Admin sessions in a shared `hr` room. Listen for:
+
+```js
+socket.on('daily_update_updated', ({ action, updateId, commentId, update }) => {
+  // action: 'created' | 'reviewed' | 'review_reopened' | 'comment_added'
+  //       | 'comment_updated' | 'comment_deleted' | 'feedback_seen'
+  // update: the full daily update, in the receiver's own view
+  //         (staff get unreadCommentCount / hasUnreadFeedback)
+  replaceUpdateInList(updateId, update);
+});
+```
+
+- The staff owner receives every change to their update (except `created`, which they made themselves).
+- All HR dashboards receive every change, so two HR users stay in sync too.
+- REST remains the source of truth: on reconnect, refetch the list.
+
+### 7.5 Rules
+
+- Only HR / Super Admin can change review status (staff → 403).
+- Staff can only see and reply on their own updates (403 otherwise), and only after HR has commented.
+- Comments: 1–2000 characters; only the author may edit; author or HR may delete.
+- Verified by `npm run test:daily-update-review` (30 checks, included in `npm test`).

@@ -10,6 +10,13 @@ const authMiddleware = require('../middleware/authMiddleware');
 const roleMiddleware = require('../middleware/roleMiddleware');
 const { documentUploadSingle } = require('../middleware/documentUploadMiddleware');
 const {
+  dailyUpdateIdParamValidator,
+  addDailyUpdateCommentValidator,
+  editDailyUpdateCommentValidator,
+  dailyUpdateCommentParamValidator,
+  reviewDailyUpdateValidator
+} = require('../validators/staffValidator');
+const {
   createEmployeeValidator,
   updateEmployeeValidator,
   rejectLeaveValidator,
@@ -147,6 +154,15 @@ router.post('/daily-updates/clear-all', dailyUpdateController.clearAllDailyUpdat
 router.delete('/daily-updates', dailyUpdateController.bulkDeleteDailyUpdates);
 router.post('/daily-updates/bulk-delete', dailyUpdateController.bulkDeleteDailyUpdates);
 router.get('/daily-updates/:id', mongoIdParamValidator, dailyUpdateController.getHRDailyUpdateById);
+// Review status ("Mark as Reviewed") & HR comments — synced to the Staff Dashboard
+router.patch('/daily-updates/:id/review', reviewDailyUpdateValidator, dailyUpdateController.setReviewStatus);
+router.put('/daily-updates/:id/review', reviewDailyUpdateValidator, dailyUpdateController.setReviewStatus);
+router.post('/daily-updates/:id/mark-reviewed', reviewDailyUpdateValidator, dailyUpdateController.setReviewStatus);
+router.get('/daily-updates/:id/comments', dailyUpdateIdParamValidator, dailyUpdateController.getComments);
+router.post('/daily-updates/:id/comments', addDailyUpdateCommentValidator, dailyUpdateController.addComment);
+router.put('/daily-updates/:id/comments/:commentId', editDailyUpdateCommentValidator, dailyUpdateController.editComment);
+router.patch('/daily-updates/:id/comments/:commentId', editDailyUpdateCommentValidator, dailyUpdateController.editComment);
+router.delete('/daily-updates/:id/comments/:commentId', dailyUpdateCommentParamValidator, dailyUpdateController.deleteComment);
 router.get('/employees/:id/daily-updates', dailyUpdateController.getEmployeeDailyUpdates);
 
 module.exports = router;
