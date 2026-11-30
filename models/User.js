@@ -19,7 +19,7 @@ const userSchema = new mongoose.Schema(
       unique: true,
       lowercase: true,
       trim: true,
-      match: [/^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/, 'Please provide a valid email']
+      match: [/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, 'Please provide a valid email']
     },
     phone: {
       type: String,
@@ -47,6 +47,20 @@ const userSchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true
+    },
+    // Incremented on logout / password change / deactivation to revoke every issued token
+    tokenVersion: {
+      type: Number,
+      default: 0
+    },
+    // True when the account was created with a system-generated temporary password
+    mustChangePassword: {
+      type: Boolean,
+      default: false
+    },
+    passwordChangedAt: {
+      type: Date,
+      default: null
     },
     lastLogin: {
       type: Date,

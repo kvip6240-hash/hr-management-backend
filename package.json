@@ -10,7 +10,7 @@
     "seed": "node scripts/seedAdmin.js",
     "seed:superadmin": "node scripts/seedSuperAdmin.js",
     "restore:superadmin": "node scripts/seedSuperAdmin.js --restore-super-admin",
-    "test": "npm run test:attendance && node scripts/verifySystem.js && node scripts/verifyStaffLoginTracking.js && node scripts/verifyStaffLoginLocationPolicy.js && node scripts/verifyDepartmentCountsAndLeadership.js && node scripts/verifyHrDashboardWfhMetric.js && node scripts/verifyStaffAttendanceHistory.js && node scripts/verifySickMedicalLeave.js && node scripts/verifyStaffLeaveStatusAndHistory.js && node scripts/verifyAccountDeactivatedLoginIssue.js && node scripts/verifySuperAdminRestoration.js && node scripts/verifyHrDashboardConnection.js && node scripts/verifyAttendanceBasedPayroll.js && node scripts/verifyPayrollBatchPersistence.js",
+    "test": "npm run test:attendance && node scripts/verifySystem.js && node scripts/verifyStaffLoginTracking.js && node scripts/verifyStaffLoginLocationPolicy.js && node scripts/verifyDepartmentCountsAndLeadership.js && node scripts/verifyHrDashboardWfhMetric.js && node scripts/verifyStaffAttendanceHistory.js && node scripts/verifySickMedicalLeave.js && node scripts/verifyStaffLeaveStatusAndHistory.js && node scripts/verifyAccountDeactivatedLoginIssue.js && node scripts/verifySuperAdminRestoration.js && node scripts/verifyHrDashboardConnection.js && node scripts/verifyAttendanceBasedPayroll.js && node scripts/verifyPayrollBatchPersistence.js && node scripts/verifySecurityHardening.js && node scripts/verifyDailyUpdateReviewSync.js",
     "test:payroll": "node scripts/verifyAttendanceBasedPayroll.js",
     "test:payroll-batches": "node scripts/verifyPayrollBatchPersistence.js",
     "test:salary-payments": "node scripts/verifySalaryPayments.js",
@@ -35,7 +35,10 @@
     "test:staff-attendance": "node scripts/verifyStaffAttendanceHistory.js",
     "test:leave-bulk-delete": "node scripts/verifyLeaveBulkDelete.js",
     "test:login-location-policy": "node scripts/verifyStaffLoginLocationPolicy.js",
-    "test:departments": "node scripts/verifyDepartmentCountsAndLeadership.js"
+    "test:departments": "node scripts/verifyDepartmentCountsAndLeadership.js",
+    "migrate:gridfs": "node scripts/migrateUploadsToGridFS.js",
+    "test:security": "node scripts/verifySecurityHardening.js",
+    "test:daily-update-review": "node scripts/verifyDailyUpdateReviewSync.js"
   },
   "keywords": [
     "hr",
@@ -54,17 +57,22 @@
     "cors": "^2.8.5",
     "dotenv": "^16.6.1",
     "express": "^4.21.2",
+    "express-rate-limit": "^7.5.1",
     "express-validator": "^7.2.1",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.24.5",
     "morgan": "^1.10.0",
     "multer": "^2.4.0",
+    "nodemailer": "^10.6.1",
     "socket.io": "^4.8.4"
   },
   "devDependencies": {
     "mongodb-memory-server": "^10.1.3",
     "nodemon": "^3.1.9",
     "socket.io-client": "^4.8.4"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

@@ -1,6 +1,6 @@
 const { Server: SocketIOServer } = require('socket.io');
 const jwt = require('jsonwebtoken');
-const { verifyAccessToken } = require('../utils/jwt');
+const { verifyAccessToken, isTokenVersionCurrent } = require('../utils/jwt');
 const env = require('../config/env');
 const User = require('../models/User');
 const Employee = require('../models/Employee');
@@ -35,7 +35,7 @@ class SocketService {
           socket.handshake.headers?.authorization ||
           socket.handshake.query?.token;
 
-        if (!rawToken) {
+        if (!rawToken || typeof rawToken !== 'string') {
           return next(new Error('Authentication error: Missing token'));
         }
 
@@ -43,8 +43,8 @@ class SocketService {
         const decoded = verifyAccessToken(token);
 
         const user = await User.findById(decoded.id).select('+role');
-        if (!user || !user.isActive) {
-          return next(new Error('Authentication error: User inactive or not found'));
+        if (!user || !user.isActive || !isTokenVersionCurrent(decoded, user)) {
+          return next(new Error('Authentication error: User inactive, session ended, or not found'));
         }
 
         socket.user = user;
@@ -80,6 +80,13 @@ class SocketService {
           room,
           autoJoined: true
         });
+      }
+
+      // Personal room (daily-update review/comment notifications for this user)
+      socket.join(`user:${user._id}`);
+      // HR / Super Admin dashboards share one room so every open HR view stays in sync
+      if (role === 'HR' || role === 'SUPER_ADMIN') {
+        socket.join('hr');
       }
 
       socket.join('company');
@@ -202,6 +209,19 @@ class SocketService {
   emitCompanyMessageDeleted(_key, data) {
     if (!io) return;
     io.to('company').emit('message_deleted', data);
+  }
+
+  /**
+   * Daily update review / comment changed.
+   * Staff owner receives `staffView`, HR dashboards receive `hrView`.
+   * Event name: `daily_update_updated` with { action, updateId, commentId?, update }.
+   */
+  emitDailyUpdateChange(staffUserId, { hrView, staffView, ...meta }) {
+    if (!io) return;
+    if (staffUserId && meta.action !== 'created') {
+      io.to(`user:${staffUserId}`).emit('daily_update_updated', { ...meta, update: staffView });
+    }
+    io.to('hr').emit('daily_update_updated', { ...meta, update: hrView });
   }
 
   /**

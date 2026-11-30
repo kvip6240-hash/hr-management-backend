@@ -393,6 +393,48 @@ const dailyUpdateIdParamValidator = [
   validate
 ];
 
+const commentTextRule = () => body().custom((_, { req }) => {
+  const raw = req.body && (req.body.text ?? req.body.comment ?? req.body.message);
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('Comment text is required');
+  }
+  if (raw.trim().length > 2000) {
+    throw new Error('Comment cannot exceed 2000 characters');
+  }
+  return true;
+});
+
+const addDailyUpdateCommentValidator = [
+  param('id').isMongoId().withMessage('Invalid daily update ID format'),
+  commentTextRule(),
+  body('parentId').optional({ nullable: true }).isMongoId().withMessage('Invalid parent comment ID'),
+  body('replyTo').optional({ nullable: true }).isMongoId().withMessage('Invalid parent comment ID'),
+  validate
+];
+
+const editDailyUpdateCommentValidator = [
+  param('id').isMongoId().withMessage('Invalid daily update ID format'),
+  param('commentId').isMongoId().withMessage('Invalid comment ID format'),
+  commentTextRule(),
+  validate
+];
+
+const dailyUpdateCommentParamValidator = [
+  param('id').isMongoId().withMessage('Invalid daily update ID format'),
+  param('commentId').isMongoId().withMessage('Invalid comment ID format'),
+  validate
+];
+
+const reviewDailyUpdateValidator = [
+  param('id').isMongoId().withMessage('Invalid daily update ID format'),
+  body('status').optional({ nullable: true }).isString().bail()
+    .customSanitizer((v) => v.trim().toUpperCase())
+    .isIn(['REVIEWED', 'PENDING']).withMessage('Review status must be REVIEWED or PENDING'),
+  body('comment').optional({ nullable: true }).isString().withMessage('comment must be a string')
+    .bail().isLength({ max: 2000 }).withMessage('Comment cannot exceed 2000 characters'),
+  validate
+];
+
 const attendanceIdParamValidator = [
   param('attendanceId')
     .isMongoId().withMessage('Invalid attendance ID format'),
@@ -413,6 +455,10 @@ module.exports = {
   leaveIdParamValidator,
   dailyUpdateValidator,
   dailyUpdateIdParamValidator,
+  addDailyUpdateCommentValidator,
+  editDailyUpdateCommentValidator,
+  dailyUpdateCommentParamValidator,
+  reviewDailyUpdateValidator,
   attendanceIdParamValidator
 };
 

@@ -17,6 +17,37 @@ const {
 } = require('./attendanceDashboardMetrics');
 const { AppError } = require('../middleware/errorMiddleware');
 const { normalizeLeaveType, enrichLeaveResponse, enrichLeaveResponses } = require('../utils/leaveResponseHelper');
+const { exactMatchRegex, containsRegex } = require('../utils/escapeRegex');
+const crypto = require('crypto');
+const Counter = require('../models/Counter');
+const { sendWelcomeEmail } = require('../utils/mailer');
+
+/** Random 12-character temporary password with letters and digits (always contains both). */
+const generateTemporaryPassword = () => {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const all = letters + digits;
+  const pick = (set) => set[crypto.randomInt(set.length)];
+  const chars = [pick(letters), pick(digits)];
+  while (chars.length < 12) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+};
+
+/** Next free EMPxxxx id from an atomic counter seeded with the highest existing number. */
+const generateEmployeeId = async () => {
+  const existing = await Employee.find({ employeeId: /^EMP\d+$/ }).select('employeeId').lean();
+  const highest = existing.reduce((max, e) => Math.max(max, parseInt(e.employeeId.slice(3), 10) || 0), 1000);
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const seq = await Counter.next('employeeId', highest);
+    const candidate = `EMP${String(seq).padStart(4, '0')}`;
+    if (!(await Employee.exists({ employeeId: candidate }))) return candidate;
+  }
+  throw new AppError('Could not generate a unique employee ID', 500);
+};
 
 // Stored late flags are authoritative business classifications. A record must
 // have a real check-in; missing check-ins are never counted as late.
@@ -188,7 +219,7 @@ class HRService {
         }
 
         if(search && search.trim() !== '') {
-          const regex = new RegExp(search.trim(), 'i');
+          const regex = containsRegex(search);
     filter.$or = [
       { firstName: regex },
       { lastName: regex },
@@ -199,8 +230,8 @@ class HRService {
     ];
   }
 
-  if(department) filter.department = new RegExp(`^${department.trim()}$`, 'i');
-  if(designation) filter.designation = new RegExp(`^${designation.trim()}$`, 'i');
+  if(department) filter.department = exactMatchRegex(department);
+  if(designation) filter.designation = exactMatchRegex(designation);
   if(status && status.trim() !== '') {
     const s = status.trim().toUpperCase();
     if (s === 'DELETED') {
@@ -298,11 +329,12 @@ return {
     throw new AppError('An employee with this email address already exists', 409);
   }
 
-  // Auto-generate employeeId if not provided
-  let employeeId = data.employeeId ? data.employeeId.toUpperCase().trim() : null;
+  // Auto-generate employeeId if not provided. Uses an atomic counter seeded from the
+  // highest existing EMPxxxx number, so IDs never repeat after deletions and two
+  // concurrent creates cannot receive the same ID.
+  let employeeId = data.employeeId ? String(data.employeeId).toUpperCase().trim() : null;
   if (!employeeId) {
-    const count = await Employee.countDocuments();
-    employeeId = `EMP${String(count + 1001).padStart(4, '0')}`;
+    employeeId = await generateEmployeeId();
   }
 
   const existingEmpId = await Employee.findOne({ employeeId });
@@ -310,9 +342,11 @@ return {
     throw new AppError(`Employee ID '${employeeId}' is already in use`, 409);
   }
 
-  const finalPassword = (password && String(password).trim().length >= 6)
-    ? String(password).trim()
-    : 'Password@123';
+  // No password supplied by HR → generate a random temporary password (returned once
+  // in the response and emailed when SMTP is configured) instead of a shared default.
+  const providedPassword = password && String(password).trim().length >= 6 ? String(password).trim() : null;
+  const isTemporaryPassword = !providedPassword;
+  const finalPassword = providedPassword || generateTemporaryPassword();
 
   let newUser;
   try {
@@ -339,6 +373,7 @@ return {
         email: normalizedEmail,
         phone: phone || '',
         password: finalPassword,
+        mustChangePassword: isTemporaryPassword,
         role: 'STAFF',
         profileImage: profileImage || null,
         isActive: status === 'ACTIVE'
@@ -384,8 +419,18 @@ return {
 
     await newEmployee.save();
 
-    const populatedEmployee = await Employee.findById(newEmployee._id).populate('user', 'role isActive');
-    return populatedEmployee;
+    const populatedEmployee = await Employee.findById(newEmployee._id).populate('user', 'role isActive mustChangePassword');
+
+    // Only a brand-new account with a generated password needs credentials handed over
+    const issuedTemporaryPassword = isTemporaryPassword && !existingUser;
+    if (!issuedTemporaryPassword) {
+      return populatedEmployee;
+    }
+    const credentialsEmailed = await sendWelcomeEmail(newUser, finalPassword);
+    const result = populatedEmployee.toObject();
+    result.temporaryPassword = finalPassword;
+    result.credentialsEmailed = credentialsEmailed;
+    return result;
   } catch (err) {
     if (newUser && newUser._id) {
       try {
@@ -647,7 +692,7 @@ return {
 
     if (employee.user) {
       const userId = employee.user._id || employee.user;
-      await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null });
+      await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null, $inc: { tokenVersion: 1 } });
     }
 
     return {
@@ -694,7 +739,7 @@ return {
 
     if (employee.user) {
       const userId = employee.user._id || employee.user;
-      await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null });
+      await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null, $inc: { tokenVersion: 1 } });
     }
 
     return await Employee.findById(employee._id).populate('user', 'role isActive lastLogin');
@@ -792,7 +837,7 @@ return {
 
     if (employee.user) {
       const userId = employee.user._id || employee.user;
-      await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null });
+      await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null, $inc: { tokenVersion: 1 } });
     }
 
     return await Employee.findById(employee._id).populate('user', 'role isActive lastLogin');
@@ -877,7 +922,7 @@ return {
     const searchText = search.trim().replace(/[^a-z0-9@ _.-]/gi, '');
     if (!searchText) return { attendance: [], pagination: { page, limit, total: 0, totalPages: 0 } };
     const terms = searchText.split(/\s+/).filter(Boolean);
-    const matches = await Employee.find({ $and: terms.map(term => { const regex = new RegExp(term, 'i'); return { $or: [{ employeeId: regex }, { firstName: regex }, { lastName: regex }, { email: regex }] }; }) }).select('_id').lean();
+    const matches = await Employee.find({ $and: terms.map(term => { const regex = containsRegex(term); return { $or: [{ employeeId: regex }, { firstName: regex }, { lastName: regex }, { email: regex }] }; }) }).select('_id').lean();
     const matchingIds = matches.map(employee => String(employee._id));
     if (!matchingIds.length) return { attendance: [], pagination: { page, limit, total: 0, totalPages: 0 } };
     if (filter.employee) {
@@ -1410,8 +1455,8 @@ return {
       const deptTrim = filters.department.trim();
       const deptEmployees = await Employee.find({
         $or: [
-          { department: new RegExp('^' + deptTrim + '$', 'i') },
-          { department: new RegExp(deptTrim, 'i') }
+          { department: exactMatchRegex(deptTrim) },
+          { department: containsRegex(deptTrim) }
         ],
         isDeleted: { $ne: true }
       }).select('_id');
@@ -1799,7 +1844,7 @@ return {
       if (newStatus === 'ACTIVE' || newStatus === 'ON_LEAVE') {
         await User.findByIdAndUpdate(userId, { isActive: true });
       } else {
-        await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null });
+        await User.findByIdAndUpdate(userId, { isActive: false, refreshToken: null, $inc: { tokenVersion: 1 } });
       }
     }
 
@@ -1923,7 +1968,7 @@ return {
     const exists = await Employee.exists({
       $or: [
         { department: new RegExp(`^${escaped}$`, 'i') },
-        { department: new RegExp(`^${canonicalDept}$`, 'i') }
+        { department: exactMatchRegex(canonicalDept) }
       ]
     });
     if (!exists) throw new AppError('Department not found', 404);
@@ -2047,8 +2092,8 @@ return {
       const canonical = DepartmentSchedule.toCanonicalDeptKey ? DepartmentSchedule.toCanonicalDeptKey(department) : department.trim().toUpperCase();
       const emps = await Employee.find({
         $or: [
-          { department: new RegExp(`^${department.trim()}$`, 'i') },
-          { department: new RegExp(`^${canonical}$`, 'i') }
+          { department: exactMatchRegex(department) },
+          { department: exactMatchRegex(canonical) }
         ]
       }).select('_id');
       filter.employee = { $in: emps.map(e => e._id) };
